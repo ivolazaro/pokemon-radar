@@ -3,11 +3,15 @@
 
   const STORAGE_STARS = "ivo_poke_radar_stars_v1";
   const STORAGE_CUSTOM = "ivo_poke_radar_custom_v1";
+  const STORAGE_OVERRIDES = "ivo_poke_radar_overrides_v1";
   const STORAGE_CHECKS = "ivo_poke_radar_checks_v1";
 
   let starredIds = new Set(loadJson(STORAGE_STARS, ["magikarp-203-paldea", "charizard-vstar-swsh262", "dragonite-delta-3-113", "lugia-v-186-bgs"]));
   let customCards = loadJson(STORAGE_CUSTOM, []);
+  let priceOverrides = loadJson(STORAGE_OVERRIDES, {});
   let checkStates = loadJson(STORAGE_CHECKS, {});
+  let cloudSyncEnabled = false;
+  let syncTimer = null;
 
   const state = {
     query: "",
@@ -43,8 +47,34 @@
     } catch (_) {}
   }
 
+  function applyOverride(baseCard) {
+    const ov = priceOverrides[baseCard.id];
+    if (!ov) return baseCard;
+
+    const mergedPrices = { ...baseCard.prices, ...(ov.prices || {}) };
+    const isPsa9Exit = baseCard.targetExit === "PSA 9";
+    const entryBenchmark = isPsa9Exit ? (mergedPrices.psa8 || baseCard.entryBenchmark) : (mergedPrices.psa9 || baseCard.entryBenchmark);
+    const exitBenchmark = isPsa9Exit ? (mergedPrices.psa9 || baseCard.exitBenchmark) : (mergedPrices.psa10 || baseCard.exitBenchmark);
+    const mult = entryBenchmark > 0 ? Number((exitBenchmark / entryBenchmark).toFixed(1)) : baseCard.multiplier;
+
+    return {
+      ...baseCard,
+      prices: mergedPrices,
+      entryBenchmark,
+      exitBenchmark,
+      multiplier: mult,
+      multiplierLabel: `${mult.toFixed(1)}x (${isPsa9Exit ? "8→9" : "9→10"})`,
+      gemRate: ov.gemRate !== undefined ? Number(ov.gemRate) : baseCard.gemRate,
+      popSummary: ov.popSummary || baseCard.popSummary,
+      maxBuyEU: ov.maxBuyEU !== undefined ? Number(ov.maxBuyEU) : baseCard.maxBuyEU,
+      maxBuyNote: ov.maxBuyNote || baseCard.maxBuyNote,
+      updatedAt: ov.updatedAt || baseCard.updatedAt || null
+    };
+  }
+
   function getAllCards() {
-    return [...customCards, ...(window.POKEMON_RADAR_DATA || [])];
+    const rawList = [...customCards, ...(window.POKEMON_RADAR_DATA || [])];
+    return rawList.map(applyOverride);
   }
 
   function formatEur(n) {
@@ -76,6 +106,89 @@
   }
   window.__cardImgFallback = fallbackCardImgHandler;
 
+  // =========================================================================
+  // CLOUD SYNC (/api/sync via Upstash Redis on Vercel, silent fallback local)
+  // =========================================================================
+  const syncPillEl = document.getElementById("sync-pill");
+
+  function updateSyncPill(text, isSynced) {
+    if (!syncPillEl) return;
+    syncPillEl.textContent = text;
+    syncPillEl.classList.toggle("synced", Boolean(isSynced));
+  }
+
+  async function loadCloudState() {
+    if (window.location.protocol === "file:") return;
+    try {
+      const resp = await fetch("/api/sync", { cache: "no-store" });
+      if (!resp.ok) return;
+      const data = await resp.json();
+      if (!data.synced) {
+        updateSyncPill("Local", false);
+        return;
+      }
+      cloudSyncEnabled = true;
+      updateSyncPill("Cloud Sync ✓", true);
+
+      const remote = data.state || {};
+      let changed = false;
+      if (Array.isArray(remote.customCards) && remote.customCards.length) {
+        // Merge remote + local custom cards by id
+        const map = new Map();
+        remote.customCards.forEach((c) => map.set(c.id, c));
+        customCards.forEach((c) => { if (!map.has(c.id)) map.set(c.id, c); });
+        customCards = [...map.values()];
+        saveJson(STORAGE_CUSTOM, customCards);
+        changed = true;
+      }
+      if (remote.overrides && typeof remote.overrides === "object") {
+        priceOverrides = { ...priceOverrides, ...remote.overrides };
+        saveJson(STORAGE_OVERRIDES, priceOverrides);
+        changed = true;
+      }
+      if (Array.isArray(remote.stars) && remote.stars.length) {
+        starredIds = new Set(remote.stars);
+        saveJson(STORAGE_STARS, [...starredIds]);
+        changed = true;
+      }
+      if (changed) {
+        populateSetFilter();
+        renderGrid();
+      }
+    } catch (_) {
+      updateSyncPill("Local", false);
+    }
+  }
+
+  function scheduleCloudPush() {
+    saveJson(STORAGE_CUSTOM, customCards);
+    saveJson(STORAGE_OVERRIDES, priceOverrides);
+    saveJson(STORAGE_STARS, [...starredIds]);
+
+    if (!cloudSyncEnabled || window.location.protocol === "file:") return;
+    clearTimeout(syncTimer);
+    updateSyncPill("A sincronizar...", true);
+    syncTimer = setTimeout(async () => {
+      try {
+        const resp = await fetch("/api/sync", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            customCards,
+            overrides: priceOverrides,
+            stars: [...starredIds]
+          })
+        });
+        updateSyncPill(resp.ok ? "Cloud Sync ✓" : "Erro Sync", resp.ok);
+      } catch (_) {
+        updateSyncPill("Offline", false);
+      }
+    }, 400);
+  }
+
+  // =========================================================================
+  // FILTERING & SORTING
+  // =========================================================================
   function getFilteredCards() {
     const q = state.query.trim().toLowerCase();
     const list = getAllCards().filter((c) => {
@@ -140,6 +253,20 @@
   const sortSelect = document.getElementById("sort-select");
   const setFilterSelect = document.getElementById("set-filter-select");
 
+  const cardModalOverlay = document.getElementById("card-modal-overlay");
+  const cardModalTitle = document.getElementById("card-modal-title");
+  const cardModalSub = document.getElementById("card-modal-sub");
+  const cardModalBody = document.getElementById("card-modal-body");
+
+  const photoModalOverlay = document.getElementById("photo-modal-overlay");
+
+  function syncBodyLock() {
+    const anyOpen =
+      cardModalOverlay.classList.contains("open") ||
+      photoModalOverlay.classList.contains("open");
+    document.body.classList.toggle("modal-open", anyOpen);
+  }
+
   function populateSetFilter() {
     const all = getAllCards().filter((c) => {
       if (state.era === "starred") return starredIds.has(c.id);
@@ -162,16 +289,9 @@
         .join("");
   }
 
-  const cardModalOverlay = document.getElementById("card-modal-overlay");
-  const cardModalTitle = document.getElementById("card-modal-title");
-  const cardModalSub = document.getElementById("card-modal-sub");
-  const cardModalBody = document.getElementById("card-modal-body");
-
-  function syncBodyLock() {
-    document.body.classList.toggle("modal-open", cardModalOverlay.classList.contains("open"));
-  }
-
-  // Render Obsidian Vault Gallery Grid
+  // =========================================================================
+  // RENDER VAULT GALLERY GRID
+  // =========================================================================
   function renderGrid() {
     const cards = getFilteredCards();
     countEl.textContent = `${cards.length} ${cards.length === 1 ? "carta" : "cartas"}`;
@@ -268,12 +388,15 @@
     };
   }
 
-  function openCardModal(id, customAskPrice) {
+  // =========================================================================
+  // CARD DETAIL WINDOW MODAL + LIVE PRICE REFRESH + INLINE EDITOR
+  // =========================================================================
+  function openCardModal(id) {
     const card = getAllCards().find((c) => c.id === id);
     if (!card) return;
     state.modalCardId = card.id;
 
-    state.calc.askPrice = customAskPrice > 0 ? customAskPrice : card.maxBuyEU;
+    state.calc.askPrice = card.maxBuyEU;
     state.calc.mode = card.defaultRegrade ? "regrade" : "flip";
     state.calc.regradeCost = card.defaultRegrade ? 42 : 0;
     state.calc.targetSale = card.defaultRegrade ? card.exitBenchmark : card.entryBenchmark;
@@ -305,14 +428,14 @@
     const initials = escapeHtml(card.name.slice(0, 3).toUpperCase());
     const safeNum = escapeHtml(card.number);
     const isCustom = String(card.id).startsWith("custom-");
+    const hasOverride = Boolean(priceOverrides[card.id]);
     const barWidth = Math.max(12, Math.min(100, Math.round((card.gemRate / 26) * 100)));
 
     cardModalTitle.innerHTML = `<span>${escapeHtml(card.name)}</span><span class="mono" style="font-size:0.8rem;font-weight:400;color:var(--ink-subtle)">${safeNum}</span><span class="lang-pill">${escapeHtml(card.lang)}</span>`;
-    cardModalSub.textContent = `${card.set} (${card.year}) · ${card.entryTarget} → ${card.targetExit} · Liquidez: ${card.liquidity}`;
+    cardModalSub.textContent = `${card.set} (${card.year}) · ${card.entryTarget} → ${card.targetExit} · Liquidez: ${card.liquidity}${card.updatedAt ? ` · Atualizado ${card.updatedAt}` : ""}`;
 
     cardModalBody.innerHTML = `
       <div class="card-modal-grid">
-        <!-- Left Artwork & Ceiling Showcase -->
         <div class="modal-left-col">
           <div class="modal-art-box">
             ${
@@ -343,20 +466,25 @@
 
           ${
             isCustom
-              ? `<button type="button" class="btn" id="delete-custom-btn" style="color:var(--danger-ink);border-color:var(--danger-border)">Remover Alvo Personalizado</button>`
+              ? `<button type="button" class="btn" id="delete-custom-btn" style="color:var(--danger-ink);border-color:var(--danger-border)">Remover Carta Adicionada</button>`
               : ""
           }
         </div>
 
-        <!-- Right Decision Workspace -->
         <div class="modal-right-col">
           ${card.alert ? `<div class="alert-box">${escapeHtml(card.alert)}</div>` : ""}
 
           <div>
             <h3 class="block-heading">
-              <span>Preços Reais por Grade (€)</span>
-              <span class="block-sub">Clica num grade para testar na calculadora</span>
+              <span>Preços por Grade (€)</span>
+              <span class="price-actions">
+                <button type="button" class="btn btn-xs btn-subtle" id="btn-refresh-prices" title="Pesquisar preços recentes via IA na Vercel">↻ Atualizar Preços</button>
+                <button type="button" class="btn btn-xs" id="btn-edit-prices">Editar</button>
+                ${hasOverride ? `<button type="button" class="btn btn-xs" id="btn-reset-override" title="Repor valores originais">Repor</button>` : ""}
+              </span>
             </h3>
+            <div id="refresh-status-msg" style="display:none;font-size:0.75rem;margin-bottom:7px;color:var(--ink-muted)"></div>
+
             <div class="grade-matrix">
               <div class="grade-box" data-load-sale="${card.prices.raw}">
                 <span class="grade-box-label">Raw NM</span>
@@ -379,12 +507,28 @@
                 <span class="grade-box-val">${formatEur(card.prices.psa10)}</span>
               </div>
             </div>
+
+            <!-- Inline Manual Price Editor -->
+            <form class="edit-prices-panel" id="edit-prices-panel">
+              <div class="edit-prices-grid">
+                <div class="field-mini"><label for="ed-raw">Raw (€)</label><input type="number" id="ed-raw" inputmode="decimal" value="${card.prices.raw}"></div>
+                <div class="field-mini"><label for="ed-p8">PSA 8 (€)</label><input type="number" id="ed-p8" inputmode="decimal" value="${card.prices.psa8}"></div>
+                <div class="field-mini"><label for="ed-p9">PSA 9 (€)</label><input type="number" id="ed-p9" inputmode="decimal" value="${card.prices.psa9}"></div>
+                <div class="field-mini"><label for="ed-c10">CGC 10 (€)</label><input type="number" id="ed-c10" inputmode="decimal" value="${card.prices.cgc10}"></div>
+                <div class="field-mini"><label for="ed-p10">PSA 10 (€)</label><input type="number" id="ed-p10" inputmode="decimal" value="${card.prices.psa10}"></div>
+                <div class="field-mini"><label for="ed-max">Teto Vinted (€)</label><input type="number" id="ed-max" inputmode="decimal" value="${card.maxBuyEU}"></div>
+                <div class="field-mini"><label for="ed-gem">Gem Rate (%)</label><input type="number" id="ed-gem" inputmode="decimal" step="0.1" value="${card.gemRate}"></div>
+                <div class="field-mini" style="display:flex;align-items:flex-end;">
+                  <button type="submit" class="btn btn-primary" style="width:100%;">Guardar</button>
+                </div>
+              </div>
+            </form>
           </div>
 
           <div>
             <h3 class="block-heading">
               <span>Atalhos Diretos & Validador de Cert PSA</span>
-              <span class="block-sub">1 clique para validar comps UE</span>
+              <span class="block-sub">Confirmar floor real UE</span>
             </h3>
             <div class="shortcuts-grid">
               <a class="shortcut-link vinted" href="${urls.vinted}" target="_blank" rel="noopener noreferrer">
@@ -497,16 +641,110 @@
   }
 
   function bindCardModalEvents(card) {
+    // Delete custom card
     const delBtn = document.getElementById("delete-custom-btn");
     if (delBtn) {
       delBtn.addEventListener("click", () => {
         customCards = customCards.filter((c) => c.id !== card.id);
-        saveJson(STORAGE_CUSTOM, customCards);
+        delete priceOverrides[card.id];
+        starredIds.delete(card.id);
+        scheduleCloudPush();
         closeCardModal();
+        populateSetFilter();
         renderGrid();
       });
     }
 
+    // Inline Edit Prices Toggle & Save
+    const editBtn = document.getElementById("btn-edit-prices");
+    const editPanel = document.getElementById("edit-prices-panel");
+    editBtn.addEventListener("click", () => {
+      const open = editPanel.classList.toggle("open");
+      editBtn.classList.toggle("active", open);
+    });
+
+    editPanel.addEventListener("submit", (e) => {
+      e.preventDefault();
+      const raw = Number(document.getElementById("ed-raw").value) || 0;
+      const psa8 = Number(document.getElementById("ed-p8").value) || 0;
+      const psa9 = Number(document.getElementById("ed-p9").value) || 0;
+      const cgc10 = Number(document.getElementById("ed-c10").value) || 0;
+      const psa10 = Number(document.getElementById("ed-p10").value) || 0;
+      const maxBuyEU = Number(document.getElementById("ed-max").value) || card.maxBuyEU;
+      const gemRate = Number(document.getElementById("ed-gem").value) || card.gemRate;
+
+      priceOverrides[card.id] = {
+        prices: { raw, psa8, psa9, cgc10, psa10 },
+        maxBuyEU,
+        gemRate,
+        updatedAt: new Date().toISOString().slice(0, 10)
+      };
+      scheduleCloudPush();
+      renderGrid();
+      openCardModal(card.id);
+    });
+
+    // Reset Override
+    const resetOvBtn = document.getElementById("btn-reset-override");
+    if (resetOvBtn) {
+      resetOvBtn.addEventListener("click", () => {
+        delete priceOverrides[card.id];
+        scheduleCloudPush();
+        renderGrid();
+        openCardModal(card.id);
+      });
+    }
+
+    // Live AI Price Refresh via /api/card-ai
+    const refreshBtn = document.getElementById("btn-refresh-prices");
+    const refreshMsg = document.getElementById("refresh-status-msg");
+    refreshBtn.addEventListener("click", async () => {
+      if (window.location.protocol === "file:") {
+        refreshMsg.style.display = "block";
+        refreshMsg.style.color = "var(--warn-ink)";
+        refreshMsg.textContent = "A atualização automática funciona no site publicado na Vercel (não em ficheiro local).";
+        return;
+      }
+      refreshBtn.disabled = true;
+      refreshBtn.textContent = "A pesquisar...";
+      refreshMsg.style.display = "block";
+      refreshMsg.style.color = "var(--ink-muted)";
+      refreshMsg.textContent = "A consultar vendas recentes e mercado UE...";
+
+      try {
+        const resp = await fetch("/api/card-ai", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            action: "refresh",
+            name: card.name,
+            number: card.number,
+            setName: card.setName,
+            set: card.set,
+            lang: card.lang,
+            targetExit: card.targetExit
+          })
+        });
+        const data = await resp.json();
+        if (!resp.ok || !data.ok) {
+          throw new Error(data.error || `Erro HTTP ${resp.status}`);
+        }
+        priceOverrides[card.id] = {
+          ...(priceOverrides[card.id] || {}),
+          ...data.update
+        };
+        scheduleCloudPush();
+        renderGrid();
+        openCardModal(card.id);
+      } catch (err) {
+        refreshBtn.disabled = false;
+        refreshBtn.textContent = "↻ Atualizar Preços";
+        refreshMsg.style.color = "var(--danger-ink)";
+        refreshMsg.textContent = err.message || "Falha ao atualizar preços.";
+      }
+    });
+
+    // Click grade box or preset to load sale price
     cardModalBody.querySelectorAll("[data-load-sale], [data-sale-preset]").forEach((el) => {
       el.addEventListener("click", () => {
         const val = Number(el.getAttribute("data-load-sale") || el.getAttribute("data-sale-preset")) || 0;
@@ -517,6 +755,7 @@
       });
     });
 
+    // PSA Cert Checker
     const certInput = document.getElementById("psa-cert-input");
     const certFeedback = document.getElementById("cert-feedback");
     const openCertBtn = document.getElementById("open-cert-btn");
@@ -534,13 +773,13 @@
 
       if (isNineModern || isEightModern) {
         certFeedback.className = "cert-feedback visible modern";
-        certFeedback.textContent = `Cert Recente (${digits}): critério moderno rígido. Se teve PSA 7/8 parecendo limpa, há ~90% hipótese de falha de superfície (print line ou mossa).`;
+        certFeedback.textContent = `Cert Recente (${digits}): critério moderno rígido. Se teve PSA 7/8 parecendo limpa, há ~90% hipótese de falha de superfície.`;
       } else if (digits.length === 8 && firstOne >= 2 && firstOne <= 5) {
         certFeedback.className = "cert-feedback visible old";
-        certFeedback.textContent = `Cert Antigo (${digits}, era 2xxx–5xxx): critério antigo — potencial upside se holo e cantos confirmarem impecáveis no scan HD / vídeo.`;
+        certFeedback.textContent = `Cert Antigo (${digits}, era 2xxx–5xxx): critério antigo — potencial upside se holo e cantos confirmarem impecáveis.`;
       } else {
         certFeedback.className = "cert-feedback visible modern";
-        certFeedback.textContent = `Cert Intermédio (${digits}): confirmar sempre scan HD oficial e vídeo em luz rasante antes de crack.`;
+        certFeedback.textContent = `Cert Intermédio (${digits}): confirmar scan HD oficial e vídeo em luz rasante antes de crack.`;
       }
     });
 
@@ -553,6 +792,7 @@
       }
     });
 
+    // Checklist persistence
     cardModalBody.querySelectorAll("[data-check-key]").forEach((cb) => {
       cb.addEventListener("change", () => {
         const key = cb.getAttribute("data-check-key");
@@ -563,6 +803,7 @@
       });
     });
 
+    // Margin Calculator live inputs
     const askEl = document.getElementById("calc-ask");
     const shipEl = document.getElementById("calc-ship");
     const originEl = document.getElementById("calc-origin");
@@ -706,6 +947,197 @@
     }
   }
 
+  // =========================================================================
+  // ADD CARD BY PHOTO (+ Foto -> Vercel /api/card-ai -> Auto-Save & Sync)
+  // =========================================================================
+  const photoDropzone = document.getElementById("photo-dropzone");
+  const photoStatusBox = document.getElementById("photo-status-box");
+  const photoCamInput = document.getElementById("photo-camera-input");
+  const photoFileInput = document.getElementById("photo-file-input");
+
+  function openPhotoModal() {
+    photoStatusBox.style.display = "none";
+    photoStatusBox.innerHTML = "";
+    photoDropzone.style.display = "flex";
+    photoModalOverlay.classList.add("open");
+    syncBodyLock();
+  }
+
+  function closePhotoModal() {
+    photoModalOverlay.classList.remove("open");
+    syncBodyLock();
+  }
+
+  function compressImageToJpeg(file, maxDim, quality) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onerror = () => reject(new Error("Erro ao ler ficheiro de imagem."));
+      reader.onload = () => {
+        const img = new Image();
+        img.onerror = () => reject(new Error("Imagem inválida."));
+        img.onload = () => {
+          let w = img.width;
+          let h = img.height;
+          if (w > maxDim || h > maxDim) {
+            if (w >= h) { h = Math.round((h * maxDim) / w); w = maxDim; }
+            else { w = Math.round((w * maxDim) / h); h = maxDim; }
+          }
+          const canvas = document.createElement("canvas");
+          canvas.width = w;
+          canvas.height = h;
+          const ctx = canvas.getContext("2d");
+          ctx.drawImage(img, 0, 0, w, h);
+          const dataUrl = canvas.toDataURL("image/jpeg", quality);
+          resolve({
+            dataUrl,
+            base64: dataUrl.split(",")[1],
+            mimeType: "image/jpeg"
+          });
+        };
+        img.src = String(reader.result || "");
+      };
+      reader.readAsDataURL(file);
+    });
+  }
+
+  function findExistingMatch(name, number) {
+    const cleanName = String(name || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+    const cleanNum = String(number || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+    if (!cleanName || !cleanNum) return null;
+    return getAllCards().find((c) => {
+      const cn = c.name.toLowerCase().replace(/[^a-z0-9]/g, "");
+      const cnum = c.number.toLowerCase().replace(/[^a-z0-9]/g, "");
+      return (cn.includes(cleanName) || cleanName.includes(cn)) && (cnum.includes(cleanNum) || cleanNum.includes(cnum));
+    }) || null;
+  }
+
+  async function processPhotoAndAddCard(file) {
+    if (!file || !file.type.startsWith("image/")) return;
+
+    if (window.location.protocol === "file:") {
+      photoStatusBox.style.display = "block";
+      photoStatusBox.innerHTML = `<div class="alert-box">O envio de foto automático funciona no site publicado na Vercel (não em ficheiro local).</div>`;
+      return;
+    }
+
+    photoDropzone.style.display = "none";
+    photoStatusBox.style.display = "block";
+    photoStatusBox.innerHTML = `
+      <div class="pop-card" style="text-align:center;padding:24px 16px;">
+        <div style="font-weight:600;color:var(--ink);font-size:0.9rem;">A identificar carta e preencher dados reais...</div>
+        <div style="margin-top:6px;font-size:0.78rem;color:var(--ink-subtle)">A detetar variante, imagem HD oficial, preços UE e Gem Rate.</div>
+      </div>`;
+
+    try {
+      const compressed = await compressImageToJpeg(file, 1024, 0.82);
+      const thumb = await compressImageToJpeg(file, 360, 0.72);
+
+      const resp = await fetch("/api/card-ai", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "identify",
+          imageBase64: compressed.base64,
+          mimeType: compressed.mimeType
+        })
+      });
+
+      const data = await resp.json();
+      if (!resp.ok || !data.ok || !data.card) {
+        throw new Error(data.error || `Erro HTTP ${resp.status}`);
+      }
+
+      const ai = data.card;
+      const existing = findExistingMatch(ai.name, ai.number);
+
+      if (existing) {
+        // Card already in Radar: update its prices with fresh AI data and open it!
+        priceOverrides[existing.id] = {
+          prices: ai.prices || existing.prices,
+          gemRate: ai.gemRate || existing.gemRate,
+          popSummary: ai.popSummary || existing.popSummary,
+          maxBuyEU: ai.maxBuyEU || existing.maxBuyEU,
+          maxBuyNote: ai.maxBuyNote || existing.maxBuyNote,
+          updatedAt: ai.updatedAt || new Date().toISOString().slice(0, 10)
+        };
+        scheduleCloudPush();
+        renderGrid();
+        closePhotoModal();
+        openCardModal(existing.id);
+        return;
+      }
+
+      // Build clean new Radar card and auto-save!
+      const p = ai.prices || {};
+      const psa9 = Number(p.psa9) || 80;
+      const psa10 = Number(p.psa10) || 400;
+      const isPsa9Exit = ai.targetExit === "PSA 9";
+      const entryB = isPsa9Exit ? (Number(p.psa8) || Math.round(psa9 * 0.5)) : psa9;
+      const exitB = isPsa9Exit ? psa9 : psa10;
+      const mult = entryB > 0 ? Number((exitB / entryB).toFixed(1)) : 1;
+      const numStr = String(ai.number || "#Promo").startsWith("#") ? ai.number : `#${ai.number || "Promo"}`;
+      const qBase = `${ai.name || ""} ${numStr.replace(/^#/, "")}`.trim();
+
+      const newCard = {
+        id: "custom-" + Date.now(),
+        name: ai.name || "Nova Carta",
+        number: numStr,
+        setName: ai.setName || "Custom",
+        set: ai.set || ai.setName || "Adicionada por Foto",
+        year: Number(ai.year) || new Date().getFullYear(),
+        era: ["sv", "swsh", "smxy", "vintage"].includes(ai.era) ? ai.era : "sv",
+        lang: (ai.lang || "EN").slice(0, 2).toUpperCase(),
+        category: ["modern", "bgs", "vintage"].includes(ai.category) ? ai.category : "modern",
+        entryTarget: ai.entryTarget || "PSA 9 / Raw NM+",
+        targetExit: isPsa9Exit ? "PSA 9" : "PSA 10",
+        prices: {
+          raw: Number(p.raw) || Math.round(psa9 * 0.75),
+          psa8: Number(p.psa8) || Math.round(psa9 * 0.8),
+          psa9,
+          cgc10: Number(p.cgc10) || Math.round(psa10 * 0.6),
+          psa10
+        },
+        entryBenchmark: entryB,
+        exitBenchmark: exitB,
+        multiplier: mult,
+        multiplierLabel: `${mult.toFixed(1)}x (${isPsa9Exit ? "8→9" : "9→10"})`,
+        gemRate: Number(ai.gemRate) || 18,
+        popSummary: ai.popSummary || "Preenchido automaticamente por foto",
+        liquidity: ai.liquidity || "Alta",
+        maxBuyEU: Number(ai.maxBuyEU) || Math.round(entryB * 0.8),
+        maxBuyNote: ai.maxBuyNote || `≤ ${Number(ai.maxBuyEU) || Math.round(entryB * 0.8)} € Vinted/UE`,
+        defaultRegrade: ai.defaultRegrade !== undefined ? Boolean(ai.defaultRegrade) : true,
+        alert: ai.alert || null,
+        inspect: Array.isArray(ai.inspect) && ai.inspect.length ? ai.inspect : ["Confirmar superfície com vídeo em luz rasante e centering ≤ 55/45."],
+        image: ai.image || thumb.dataUrl,
+        updatedAt: ai.updatedAt || new Date().toISOString().slice(0, 10),
+        queries: {
+          vinted: qBase,
+          ebay: `Pokemon ${qBase} ${ai.setName || ""}`.trim(),
+          cardmarket: qBase,
+          psaPop: `${ai.year || ""} Pokemon ${ai.setName || ""} ${qBase}`.trim()
+        }
+      };
+
+      customCards.unshift(newCard);
+      starredIds.add(newCard.id);
+      scheduleCloudPush();
+      populateSetFilter();
+      renderGrid();
+      closePhotoModal();
+      openCardModal(newCard.id);
+    } catch (err) {
+      photoDropzone.style.display = "flex";
+      photoStatusBox.innerHTML = `
+        <div class="verdict-banner pass" style="margin-top:0;">
+          <div>
+            <strong>Não foi possível identificar a carta</strong>
+            <div style="margin-top:3px;color:var(--ink-muted)">${escapeHtml(err.message || "Tenta novamente com uma foto mais nítida.")}</div>
+          </div>
+        </div>`;
+    }
+  }
+
   function resetAllFilters() {
     state.query = "";
     state.era = "all";
@@ -733,7 +1165,7 @@
       const id = starBtn.getAttribute("data-star");
       if (starredIds.has(id)) starredIds.delete(id);
       else starredIds.add(id);
-      saveJson(STORAGE_STARS, [...starredIds]);
+      scheduleCloudPush();
       renderGrid();
       return;
     }
@@ -753,7 +1185,6 @@
     }
   });
 
-  // Search & Filters
   searchInput.addEventListener("input", () => {
     state.query = searchInput.value;
     const hasVal = state.query.length > 0;
@@ -829,6 +1260,7 @@
     }
   });
 
+  // Manual Add Form
   document.getElementById("add-card-form").addEventListener("submit", (e) => {
     e.preventDefault();
     const name = document.getElementById("new-name").value.trim();
@@ -862,7 +1294,7 @@
       multiplier: mult,
       multiplierLabel: `${mult}x (9→10)`,
       gemRate,
-      popSummary: "Alvo personalizado (local)",
+      popSummary: "Alvo personalizado",
       liquidity: "Alta",
       maxBuyEU,
       maxBuyNote: `≤ ${maxBuyEU} € all-in Vinted/UE`,
@@ -870,18 +1302,18 @@
       alert: null,
       inspect: [note, "Verificar ausência de cross-listing do mesmo cert no eBay."],
       image: "",
+      updatedAt: new Date().toISOString().slice(0, 10),
       queries: { vinted: `${name} ${number}`, ebay: `Pokemon ${name} ${number}`, cardmarket: `${name} ${number}`, psaPop: `Pokemon ${name} ${number}` }
     };
 
     customCards.unshift(newCard);
-    saveJson(STORAGE_CUSTOM, customCards);
     starredIds.add(newCard.id);
-    saveJson(STORAGE_STARS, [...starredIds]);
+    scheduleCloudPush();
     e.target.reset();
     addPanel.classList.remove("open");
     addBtn.classList.remove("active");
-    renderGrid();
     populateSetFilter();
+    renderGrid();
     openCardModal(newCard.id);
   });
 
@@ -893,6 +1325,47 @@
     if (e.target === cardModalOverlay) closeCardModal();
   });
 
+  // Photo Modal Controls
+  document.getElementById("open-photo-btn").addEventListener("click", openPhotoModal);
+  document.getElementById("close-photo-modal-btn").addEventListener("click", closePhotoModal);
+  photoModalOverlay.addEventListener("click", (e) => {
+    if (e.target === photoModalOverlay) closePhotoModal();
+  });
+  document.getElementById("btn-photo-camera").addEventListener("click", () => photoCamInput.click());
+  document.getElementById("btn-photo-file").addEventListener("click", () => photoFileInput.click());
+
+  photoCamInput.addEventListener("change", (e) => {
+    processPhotoAndAddCard(e.target.files?.[0]);
+    e.target.value = "";
+  });
+  photoFileInput.addEventListener("change", (e) => {
+    processPhotoAndAddCard(e.target.files?.[0]);
+    e.target.value = "";
+  });
+
+  photoDropzone.addEventListener("dragover", (e) => { e.preventDefault(); photoDropzone.classList.add("dragover"); });
+  photoDropzone.addEventListener("dragleave", () => photoDropzone.classList.remove("dragover"));
+  photoDropzone.addEventListener("drop", (e) => {
+    e.preventDefault();
+    photoDropzone.classList.remove("dragover");
+    processPhotoAndAddCard(e.dataTransfer?.files?.[0]);
+  });
+
+  // Ctrl+V paste image when photo modal is open (or anywhere outside inputs)
+  document.addEventListener("paste", (e) => {
+    const items = e.clipboardData?.items || [];
+    for (const item of items) {
+      if (item.type && item.type.startsWith("image/")) {
+        const file = item.getAsFile();
+        if (file) {
+          openPhotoModal();
+          processPhotoAndAddCard(file);
+          break;
+        }
+      }
+    }
+  });
+
   // Keyboard shortcuts
   document.addEventListener("keydown", (e) => {
     const tag = (e.target && e.target.tagName) || "";
@@ -901,12 +1374,14 @@
     if ((e.key === "/" && !inInput) || ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k")) {
       e.preventDefault();
       closeCardModal();
+      closePhotoModal();
       searchInput.focus();
       searchInput.select();
       return;
     }
 
     if (e.key === "Escape") {
+      if (photoModalOverlay.classList.contains("open")) { closePhotoModal(); return; }
       if (cardModalOverlay.classList.contains("open")) { closeCardModal(); return; }
       rulesBanner.classList.remove("open");
       rulesBtn.classList.remove("active");
@@ -924,4 +1399,5 @@
   // Boot
   populateSetFilter();
   renderGrid();
+  loadCloudState();
 })();

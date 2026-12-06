@@ -24,6 +24,7 @@
         </span>
         <h1 class="brand-title">Radar Pokémon UE</h1>
         <span class="brand-count mono" id="brand-count">73 cartas</span>
+        <span class="sync-pill mono" id="sync-pill" title="Estado de sincronização entre PC e Telemóvel">Local</span>
       </div>
 
       <div class="search-wrap">
@@ -47,18 +48,25 @@
       </div>
 
       <div class="topbar-actions">
+        <button type="button" class="btn btn-primary" id="open-photo-btn">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"></path>
+            <circle cx="12" cy="13" r="4"></circle>
+          </svg>
+          <span>+ Foto</span>
+        </button>
         <button type="button" class="btn" id="toggle-rules-btn">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
             <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>
           </svg>
           <span>Regras UE</span>
         </button>
-        <button type="button" class="btn btn-primary" id="toggle-add-btn">
+        <button type="button" class="btn" id="toggle-add-btn">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
             <line x1="12" y1="5" x2="12" y2="19"></line>
             <line x1="5" y1="12" x2="19" y2="12"></line>
           </svg>
-          <span>Adicionar Alvo</span>
+          <span>Manual</span>
         </button>
       </div>
     </div>
@@ -199,6 +207,42 @@
         </div>
       </div>
       <div class="modal-body" id="card-modal-body"></div>
+    </div>
+  </div>
+
+  <!-- Janela Modal Simples: Adicionar Carta por Foto -->
+  <div class="modal-overlay" id="photo-modal-overlay" role="dialog" aria-modal="true" aria-labelledby="photo-modal-title">
+    <div class="modal-window photo-window">
+      <div class="modal-head">
+        <div class="modal-head-left">
+          <h2 class="modal-title" id="photo-modal-title">Adicionar Carta por Foto</h2>
+          <p class="modal-sub">Tira foto, envia imagem ou cola um print (Ctrl+V) · Preenche tudo e guarda no Radar</p>
+        </div>
+        <div class="modal-head-actions">
+          <button type="button" class="btn btn-subtle" id="close-photo-modal-btn">Fechar</button>
+        </div>
+      </div>
+      <div class="modal-body">
+        <input type="file" id="photo-camera-input" accept="image/*" capture="environment" hidden>
+        <input type="file" id="photo-file-input" accept="image/*" hidden>
+
+        <div class="dropzone" id="photo-dropzone">
+          <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="var(--accent-hover)" stroke-width="1.7">
+            <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"></path>
+            <circle cx="12" cy="13" r="4"></circle>
+          </svg>
+          <div style="font-size:0.9rem;font-weight:600;color:var(--ink)">Escolhe ou tira foto da carta Pokémon</div>
+          <div style="font-size:0.77rem;color:var(--ink-subtle);max-width:42ch">
+            A carta é identificada automaticamente, os preços UE/PSA são preenchidos e fica logo guardada no teu Radar.
+          </div>
+          <div class="dropzone-actions" style="margin-top:4px;">
+            <button type="button" class="btn btn-primary" id="btn-photo-camera">Tirar Foto (Câmara)</button>
+            <button type="button" class="btn btn-subtle" id="btn-photo-file">Carregar Imagem</button>
+          </div>
+        </div>
+
+        <div id="photo-status-box" style="display:none;margin-top:14px;"></div>
+      </div>
     </div>
   </div>
 

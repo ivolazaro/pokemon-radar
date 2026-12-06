@@ -173,6 +173,64 @@ button {
   white-space: nowrap;
 }
 
+.sync-pill {
+  font-size: 0.68rem;
+  color: var(--ink-subtle);
+  background: var(--surface-2);
+  border: 1px solid var(--hairline);
+  padding: 2px 7px;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+
+.sync-pill.synced {
+  color: var(--buy-ink);
+  background: var(--buy-bg);
+  border-color: var(--buy-border);
+}
+
+.modal-window.photo-window {
+  max-width: 540px;
+}
+
+.price-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.btn-xs {
+  height: 26px;
+  padding: 0 9px;
+  font-size: 0.72rem;
+}
+
+.edit-prices-panel {
+  margin-top: 9px;
+  background: var(--surface-0);
+  border: 1px solid var(--accent-border);
+  border-radius: var(--r-sm);
+  padding: 10px 12px;
+  display: none;
+}
+
+.edit-prices-panel.open {
+  display: block;
+}
+
+.edit-prices-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 7px;
+}
+
+@media (max-width: 640px) {
+  .edit-prices-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
 .search-wrap {
   position: relative;
   flex: 1 1 240px;
