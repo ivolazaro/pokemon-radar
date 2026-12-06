@@ -1,0 +1,208 @@
+<!DOCTYPE html>
+<html lang="pt-PT">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="theme-color" content="#07080a">
+  <title>Radar Pokémon UE · Obsidian Vault</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <circle cx="12" cy="12" r="9"></circle>
+            <circle cx="12" cy="12" r="3"></circle>
+            <line x1="3" y1="12" x2="9" y2="12"></line>
+            <line x1="15" y1="12" x2="21" y2="12"></line>
+          </svg>
+        </span>
+        <h1 class="brand-title">Radar Pokémon UE</h1>
+        <span class="brand-count mono" id="brand-count">73 cartas</span>
+      </div>
+
+      <div class="search-wrap">
+        <span class="search-icon" aria-hidden="true">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <circle cx="11" cy="11" r="8"></circle>
+            <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+          </svg>
+        </span>
+        <input
+          type="search"
+          id="search-input"
+          class="search-input"
+          placeholder="Pesquisar carta, #número, set, BGS, swirl..."
+          enterkeyhint="search"
+          autocomplete="off"
+          spellcheck="false"
+        >
+        <kbd class="search-kbd" id="search-kbd">/</kbd>
+        <button type="button" class="search-clear" id="search-clear">Limpar</button>
+      </div>
+
+      <div class="topbar-actions">
+        <button type="button" class="btn" id="toggle-rules-btn">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+            <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>
+          </svg>
+          <span>Regras UE</span>
+        </button>
+        <button type="button" class="btn btn-primary" id="toggle-add-btn">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <line x1="12" y1="5" x2="12" y2="19"></line>
+            <line x1="5" y1="12" x2="19" y2="12"></line>
+          </svg>
+          <span>Adicionar Alvo</span>
+        </button>
+      </div>
+    </div>
+
+    <!-- Regras Rápidas UE -->
+    <section class="collapse-panel" id="rules-banner" aria-label="Regras rápidas de operação UE">
+      <div class="rules-grid">
+        <div class="rule-item">
+          <strong>1. Antiguidade do Cert PSA</strong>
+          Cert recente (<span class="mono">8xxx+ / 10xxx+</span>) em PSA 7/8 tem ~90% hipótese de falha de superfície invisível de frente. Cert antigo (<span class="mono">2xxx–5xxx</span>) tem maior potencial real de subida.
+        </div>
+        <div class="rule-item">
+          <strong>2. Regra Subgrades Beckett (BGS)</strong>
+          <span class="mono">Surface ≤ 8.5</span> = descartar para crack. Alvo de ouro: <strong>BGS 8.5 ou 9</strong> com <span class="mono">Surface 9.5 + Corners/Edges ≥ 9</span> penalizada apenas por <span class="mono">Centering 8/8.5</span>.
+        </div>
+        <div class="rule-item">
+          <strong>3. Regra Low-Pop & Cross-Listing</strong>
+          Em EX / Delta Species / Promos raras, o PriceCharting atrasa 2x–3x. Validar sempre o <em>floor</em> ativo no eBay UE e se não é o mesmo vendedor da Vinted.
+        </div>
+        <div class="rule-item">
+          <strong>4. Disciplina de Capital (PT)</strong>
+          Regrade PSA via middleman UE = <span class="mono">~35–50 €</span> + 2 a 4 meses empatado. Fora da UE somar <span class="mono">+23% IVA + alfândega</span>. Sem scan HD ou vídeo em luz rasante, não pagar acima do grade atual.
+        </div>
+      </div>
+    </section>
+
+    <!-- Adicionar Alvo Personalizado -->
+    <section class="collapse-panel" id="add-card-panel" aria-label="Adicionar novo alvo ao radar">
+      <form class="add-card-form" id="add-card-form">
+        <div class="field-mini">
+          <label for="new-name">Nome da Carta *</label>
+          <input type="text" id="new-name" required placeholder="Ex: Pichu Holo">
+        </div>
+        <div class="field-mini">
+          <label for="new-set">Set / Variante</label>
+          <input type="text" id="new-set" placeholder="Ex: Neo Genesis Unlimited">
+        </div>
+        <div class="field-mini">
+          <label for="new-num">Número</label>
+          <input type="text" id="new-num" placeholder="#12/111">
+        </div>
+        <div class="field-mini">
+          <label for="new-cat">Era</label>
+          <select id="new-cat">
+            <option value="sv">Scarlet & Violet</option>
+            <option value="swsh">Sword & Shield</option>
+            <option value="smxy">Sun & Moon / XY</option>
+            <option value="vintage">Vintage & Mid-Era</option>
+          </select>
+        </div>
+        <div class="field-mini">
+          <label for="new-psa9">PSA 9 (€)</label>
+          <input type="number" id="new-psa9" inputmode="decimal" placeholder="120">
+        </div>
+        <div class="field-mini">
+          <label for="new-psa10">PSA 10 (€)</label>
+          <input type="number" id="new-psa10" inputmode="decimal" placeholder="850">
+        </div>
+        <div class="field-mini">
+          <label for="new-gem">Gem Rate (%)</label>
+          <input type="number" id="new-gem" inputmode="decimal" step="0.1" placeholder="16.5">
+        </div>
+        <div class="field-mini">
+          <label for="new-ceiling">Teto Vinted (€) + Nota</label>
+          <div style="display:flex;gap:6px;">
+            <input type="number" id="new-ceiling" inputmode="decimal" placeholder="90" style="width:76px;flex-shrink:0;">
+            <input type="text" id="new-inspect" placeholder="Defeito chave...">
+            <button type="submit" class="btn btn-primary" style="flex-shrink:0;">Guardar</button>
+          </div>
+        </div>
+      </form>
+    </section>
+  </header>
+
+  <nav class="filterbar" aria-label="Filtros e ordenação">
+    <div class="filter-groups">
+      <div class="chip-group" role="group" aria-label="Filtrar por Era">
+        <button type="button" class="chip active" data-filter-era="all">Todas as Eras</button>
+        <button type="button" class="chip" data-filter-era="sv">Scarlet & Violet</button>
+        <button type="button" class="chip" data-filter-era="swsh">Sword & Shield</button>
+        <button type="button" class="chip" data-filter-era="smxy">Sun & Moon / XY</button>
+        <button type="button" class="chip" data-filter-era="vintage">Vintage & Mid-Era</button>
+        <button type="button" class="chip" data-filter-era="starred">Guardadas</button>
+      </div>
+
+      <select id="set-filter-select" class="sort-select" aria-label="Filtrar por Set">
+        <option value="all">Set: Todos</option>
+      </select>
+
+      <div class="chip-group" role="group" aria-label="Filtrar por teto de compra">
+        <button type="button" class="chip active" data-filter-budget="all">Qualquer Teto</button>
+        <button type="button" class="chip" data-filter-budget="80">≤ 80 €</button>
+        <button type="button" class="chip" data-filter-budget="200">≤ 200 €</button>
+        <button type="button" class="chip" data-filter-budget="400">≤ 400 €</button>
+        <button type="button" class="chip" data-filter-budget="400plus">400 €+</button>
+      </div>
+
+      <div class="chip-group" role="group" aria-label="Filtrar por foco">
+        <button type="button" class="chip active" data-filter-focus="all">Foco: Todos</button>
+        <button type="button" class="chip" data-filter-focus="lowgem">Gem ≤ 20%</button>
+        <button type="button" class="chip" data-filter-focus="bgs">BGS Crossover</button>
+        <button type="button" class="chip" data-filter-focus="lowpop">Low-Pop UE</button>
+      </div>
+    </div>
+
+    <div class="sort-wrap">
+      <label for="sort-select" class="sort-label">Ordenar:</label>
+      <select id="sort-select" class="sort-select">
+        <option value="multiplier-desc">Multiplicador (Maior ↓)</option>
+        <option value="gem-asc">Gem Rate (Mais difícil ↑)</option>
+        <option value="ceiling-asc">Teto Vinted (Mais acessível ↑)</option>
+        <option value="ceiling-desc">Teto Vinted (Ticket alto ↓)</option>
+        <option value="spread-desc">Spread Bruto (€ ↓)</option>
+      </select>
+    </div>
+  </nav>
+
+  <main class="vault-main">
+    <section class="vault-grid" id="vault-grid" aria-label="Galeria de cartas curadas"></section>
+  </main>
+
+  <!-- Janela Modal Centrada da Carta -->
+  <div class="modal-overlay" id="card-modal-overlay" role="dialog" aria-modal="true" aria-labelledby="card-modal-title">
+    <div class="modal-window" id="card-modal-window">
+      <div class="modal-head">
+        <div class="modal-head-left">
+          <h2 class="modal-title" id="card-modal-title">Carta</h2>
+          <p class="modal-sub" id="card-modal-sub"></p>
+        </div>
+        <div class="modal-head-actions">
+          <button type="button" class="btn" id="modal-prev-btn" title="Carta anterior (←)" aria-label="Carta anterior">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="15 18 9 12 15 6"></polyline></svg>
+          </button>
+          <button type="button" class="btn" id="modal-next-btn" title="Carta seguinte (→)" aria-label="Carta seguinte">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="9 18 15 12 9 6"></polyline></svg>
+          </button>
+          <button type="button" class="btn btn-subtle" id="close-card-modal-btn">Fechar</button>
+        </div>
+      </div>
+      <div class="modal-body" id="card-modal-body"></div>
+    </div>
+  </div>
+
+  <script src="data.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
